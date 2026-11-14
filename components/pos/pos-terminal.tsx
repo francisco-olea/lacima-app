@@ -123,6 +123,14 @@ type CutResponse = CashSessionResponse & {
   difference: number
 }
 
+function formatReceiptDateTime(value: string) {
+  return new Intl.DateTimeFormat('es-MX', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    timeZone: 'America/Mexico_City',
+  }).format(new Date(value))
+}
+
 type PosDraft = {
   cart: CartItem[]
   descuento: number
@@ -226,6 +234,7 @@ export function PosTerminal({ role }: { role: AuthRole }) {
   const [corteSaving, setCorteSaving] = useState(false)
   const [cashCount, setCashCount] = useState('')
   const [cutResult, setCutResult] = useState<CutResponse | null>(null)
+  const [cutPrintDate, setCutPrintDate] = useState<string | null>(null)
   const [manualName, setManualName] = useState('')
   const [manualPrice, setManualPrice] = useState('')
   const [splitPeople, setSplitPeople] = useState('1')
@@ -936,8 +945,9 @@ export function PosTerminal({ role }: { role: AuthRole }) {
       document.body.removeAttribute('data-printing-cash-cut')
     }
     window.addEventListener('afterprint', resetPrintMode, { once: true })
+    setCutPrintDate(new Date().toISOString())
     document.body.setAttribute('data-printing-cash-cut', 'true')
-    window.print()
+    window.requestAnimationFrame(() => window.print())
     toast.success('Se abrió el diálogo de impresión')
   }
 
@@ -1809,6 +1819,7 @@ export function PosTerminal({ role }: { role: AuthRole }) {
             <h1>{ticketHeader}</h1>
             <p>CORTE DE CAJA</p>
             <p>Responsable: {currentUsername}</p>
+            {cutPrintDate && <p>Fecha del corte: {formatReceiptDateTime(cutPrintDate)}</p>}
             <p>Turno iniciado: {turnoInicio}</p>
             {cashSession && <p>Caja: {cashSession.register}</p>}
           </header>

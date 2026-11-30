@@ -14,6 +14,13 @@ type SaleItem = {
   lineTotal: number
 }
 
+type SalePayment = {
+  method: 'cash' | 'card' | 'transfer'
+  amount: number
+  tenderCurrency?: 'MXN' | 'USD'
+  tenderAmount?: number
+}
+
 type SaleBody = {
   folio: string
   subtotal: number
@@ -21,7 +28,7 @@ type SaleBody = {
   total: number
   payersCount: number
   items: SaleItem[]
-  payments: { method: 'cash' | 'card' | 'transfer'; amount: number }[]
+  payments: SalePayment[]
 }
 
 export async function POST(request: Request) {
@@ -33,6 +40,22 @@ export async function POST(request: Request) {
   }
   if (!body.folio || !Array.isArray(body.items) || body.items.length === 0 || !Array.isArray(body.payments) || body.payments.length === 0) {
     return NextResponse.json({ error: 'Venta incompleta' }, { status: 400 })
+  }
+  if (body.payments.some((payment) => (
+    !payment
+    || (payment.method !== 'cash' && payment.method !== 'card' && payment.method !== 'transfer')
+    || typeof payment.amount !== 'number'
+    || !Number.isFinite(payment.amount)
+    || payment.amount <= 0
+    || (payment.tenderCurrency !== undefined && payment.tenderCurrency !== 'MXN' && payment.tenderCurrency !== 'USD')
+    || (payment.tenderCurrency === 'USD' && (
+      payment.method !== 'cash'
+      || typeof payment.tenderAmount !== 'number'
+      || !Number.isFinite(payment.tenderAmount)
+      || payment.tenderAmount <= 0
+    ))
+  ))) {
+    return NextResponse.json({ error: 'Los datos del pago son inválidos' }, { status: 400 })
   }
 
   const user = await getAuthenticatedUser()
@@ -129,10 +152,18 @@ export async function POST(request: Request) {
     }
 
     for (const payment of body.payments) {
+      const tenderCurrency = payment.method === 'cash' && payment.tenderCurrency === 'USD' ? 'USD' : 'MXN'
       await client.query(`
-        INSERT INTO app.sale_payments (sale_id, payment_method, amount)
-        VALUES ($1, $2, $3)
-      `, [sale.rows[0].id, payment.method, payment.amount])
+        INSERT INTO app.sale_payments
+          (sale_id, payment_method, amount, tender_currency, tender_amount)
+        VALUES ($1, $2, $3, $4, $5)
+      `, [
+        sale.rows[0].id,
+        payment.method,
+        payment.amount,
+        tenderCurrency,
+        tenderCurrency === 'USD' ? payment.tenderAmount ?? payment.amount : payment.amount,
+      ])
     }
 
     await client.query('COMMIT')

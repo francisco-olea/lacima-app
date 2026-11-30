@@ -5,7 +5,12 @@ import { db } from '@/lib/db'
 export const runtime = 'nodejs'
 
 type NumericValue = number | string
-type CutPayment = { method: string; amount: NumericValue }
+type CutPayment = {
+  method: string
+  amount: NumericValue
+  tenderCurrency?: 'MXN' | 'USD'
+  tenderAmount?: NumericValue
+}
 type CutLine = {
   description: string
   quantity: NumericValue
@@ -33,6 +38,7 @@ type CutRow = {
   expectedCash: NumericValue | null
   difference: NumericValue | null
   salesTotal: NumericValue
+  cashUsd: NumericValue
   payments: CutPayment[]
   sales: CutSale[]
 }
@@ -73,6 +79,15 @@ export async function GET(request: Request) {
                WHERE s.cash_session_id = cs.id AND s.status = 'completed'
              ), 0) AS "salesTotal",
              COALESCE((
+               SELECT SUM(sp.tender_amount)
+               FROM app.sales s
+               JOIN app.sale_payments sp ON sp.sale_id = s.id
+               WHERE s.cash_session_id = cs.id
+                 AND s.status = 'completed'
+                 AND sp.payment_method = 'cash'
+                 AND sp.tender_currency = 'USD'
+             ), 0) AS "cashUsd",
+             COALESCE((
                SELECT jsonb_agg(jsonb_build_object(
                  'method', totals.payment_method,
                  'amount', totals.amount
@@ -99,7 +114,9 @@ export async function GET(request: Request) {
                  'payments', COALESCE((
                    SELECT jsonb_agg(jsonb_build_object(
                      'method', sp.payment_method,
-                     'amount', sp.amount
+                     'amount', sp.amount,
+                     'tenderCurrency', sp.tender_currency,
+                     'tenderAmount', sp.tender_amount
                    ) ORDER BY sp.paid_at)
                    FROM app.sale_payments sp
                    WHERE sp.sale_id = s.id
@@ -133,12 +150,17 @@ export async function GET(request: Request) {
       expectedCash: Number(cut.expectedCash ?? 0),
       difference: Number(cut.difference ?? 0),
       salesTotal: Number(cut.salesTotal),
+      cashUsd: Number(cut.cashUsd),
       payments: cut.payments.map((payment) => ({ ...payment, amount: Number(payment.amount) })),
       sales: cut.sales.map((sale) => ({
         ...sale,
         total: Number(sale.total),
         items: Number(sale.items),
-        payments: sale.payments.map((payment) => ({ ...payment, amount: Number(payment.amount) })),
+        payments: sale.payments.map((payment) => ({
+          ...payment,
+          amount: Number(payment.amount),
+          tenderAmount: payment.tenderAmount === undefined ? undefined : Number(payment.tenderAmount),
+        })),
         lines: sale.lines.map((line) => ({
           ...line,
           quantity: Number(line.quantity),

@@ -12,6 +12,8 @@ type OpenAccountBody = {
   productId?: unknown
   method?: unknown
   amount?: unknown
+  tenderCurrency?: unknown
+  tenderAmount?: unknown
 }
 
 type AccountPaymentRow = {
@@ -19,6 +21,8 @@ type AccountPaymentRow = {
   accountId: string
   method: 'cash' | 'card' | 'transfer'
   amount: string
+  tenderCurrency: 'MXN' | 'USD'
+  tenderAmount: string
 }
 
 type AccountItemRow = {
@@ -67,7 +71,9 @@ async function readOpenAccounts(client: Awaited<ReturnType<typeof db.connect>>, 
     SELECT p.id,
            p.account_id AS "accountId",
            p.payment_method AS method,
-           p.amount
+           p.amount,
+           p.tender_currency AS "tenderCurrency",
+           p.tender_amount AS "tenderAmount"
     FROM app.open_account_payments p
     JOIN app.open_accounts a ON a.id = p.account_id
     WHERE a.cash_session_id = $1 AND a.status = 'open'
@@ -94,6 +100,8 @@ async function readOpenAccounts(client: Awaited<ReturnType<typeof db.connect>>, 
         id: payment.id,
         method: payment.method,
         amount: Number(payment.amount),
+        tenderCurrency: payment.tenderCurrency,
+        tenderAmount: Number(payment.tenderAmount),
       })),
   })).map((account) => ({
     ...account,
@@ -155,6 +163,13 @@ export async function POST(request: Request) {
     || typeof body.amount !== 'number'
     || !Number.isFinite(body.amount)
     || body.amount <= 0
+    || (body.tenderCurrency !== undefined && body.tenderCurrency !== 'MXN' && body.tenderCurrency !== 'USD')
+    || ((body.tenderCurrency ?? 'MXN') === 'USD' && (
+      body.method !== 'cash'
+      || typeof body.tenderAmount !== 'number'
+      || !Number.isFinite(body.tenderAmount)
+      || body.tenderAmount <= 0
+    ))
   )) {
     return NextResponse.json({ error: 'Selecciona un método y un importe de abono válidos' }, { status: 400 })
   }
@@ -222,10 +237,21 @@ export async function POST(request: Request) {
         await client.query('ROLLBACK')
         return NextResponse.json({ error: 'El abono no puede superar el saldo pendiente' }, { status: 409 })
       }
+      const tenderCurrency: 'MXN' | 'USD' = body.tenderCurrency === 'USD' ? 'USD' : 'MXN'
+      const tenderAmount = tenderCurrency === 'USD' && typeof body.tenderAmount === 'number'
+        ? body.tenderAmount
+        : amountCents / 100
       await client.query(`
-        INSERT INTO app.open_account_payments (account_id, payment_method, amount)
-        VALUES ($1, $2, $3)
-      `, [body.accountId, body.method, amountCents / 100])
+        INSERT INTO app.open_account_payments
+          (account_id, payment_method, amount, tender_currency, tender_amount)
+        VALUES ($1, $2, $3, $4, $5)
+      `, [
+        body.accountId,
+        body.method,
+        amountCents / 100,
+        tenderCurrency,
+        tenderAmount,
+      ])
       const accounts = await readOpenAccounts(client, session.rows[0].id)
       const saved = accounts.find((openAccount) => openAccount.id === body.accountId)
       await client.query('COMMIT')
@@ -430,8 +456,13 @@ export async function PATCH(request: Request) {
         const paymentsResult = await client.query<{
           method: 'cash' | 'card' | 'transfer'
           amount: string
+          tenderCurrency: 'MXN' | 'USD'
+          tenderAmount: string
         }>(`
-          SELECT payment_method AS method, amount
+          SELECT payment_method AS method,
+                 amount,
+                 tender_currency AS "tenderCurrency",
+                 tender_amount AS "tenderAmount"
           FROM app.open_account_payments
           WHERE account_id = $1
           ORDER BY paid_at, id
@@ -439,6 +470,8 @@ export async function PATCH(request: Request) {
         const payments = paymentsResult.rows.map((payment) => ({
           method: payment.method,
           amount: Number(payment.amount),
+          tenderCurrency: payment.tenderCurrency,
+          tenderAmount: Number(payment.tenderAmount),
         }))
         const paidCents = payments.reduce((sum, payment) => sum + Math.round(payment.amount * 100), 0)
         if (Math.round(total * 100) !== paidCents) {
@@ -508,9 +541,16 @@ export async function PATCH(request: Request) {
 
         for (const payment of payments) {
           await client.query(`
-            INSERT INTO app.sale_payments (sale_id, payment_method, amount)
-            VALUES ($1, $2, $3)
-          `, [sale.rows[0].id, payment.method, payment.amount])
+            INSERT INTO app.sale_payments
+              (sale_id, payment_method, amount, tender_currency, tender_amount)
+            VALUES ($1, $2, $3, $4, $5)
+          `, [
+            sale.rows[0].id,
+            payment.method,
+            payment.amount,
+            payment.tenderCurrency,
+            payment.tenderAmount,
+          ])
         }
         await client.query(`
           UPDATE app.open_accounts

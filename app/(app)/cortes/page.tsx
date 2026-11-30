@@ -8,7 +8,12 @@ import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { currency } from '@/lib/data'
 
-type Payment = { method: 'cash' | 'card' | 'transfer'; amount: number }
+type Payment = {
+  method: 'cash' | 'card' | 'transfer'
+  amount: number
+  tenderCurrency?: 'MXN' | 'USD'
+  tenderAmount?: number
+}
 type SaleLine = {
   description: string
   quantity: number
@@ -36,6 +41,7 @@ type Cut = {
   expectedCash: number
   difference: number
   salesTotal: number
+  cashUsd: number
   payments: Payment[]
   sales: CutSale[]
 }
@@ -44,6 +50,14 @@ const paymentLabels: Record<Payment['method'], string> = {
   cash: 'Efectivo',
   card: 'Tarjeta',
   transfer: 'Transferencia',
+}
+
+function usdCurrency(value: number) {
+  return new Intl.NumberFormat('es-MX', {
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: 2,
+  }).format(value)
 }
 
 function formatDateTime(value: string) {
@@ -112,6 +126,7 @@ export default function CortesPage() {
 
   const totalSales = filteredCuts.reduce((sum, cut) => sum + cut.salesTotal, 0)
   const totalDifferences = filteredCuts.reduce((sum, cut) => sum + Math.abs(cut.difference), 0)
+  const totalCashUsd = filteredCuts.reduce((sum, cut) => sum + cut.cashUsd, 0)
 
   return (
     <div className="mx-auto max-w-7xl space-y-5">
@@ -154,7 +169,7 @@ export default function CortesPage() {
         </div>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Card className="p-5">
           <div className="flex items-center justify-between">
             <p className="text-sm text-muted-foreground">Cortes encontrados</p>
@@ -180,6 +195,14 @@ export default function CortesPage() {
             {currency(totalDifferences)}
           </p>
           <p className="mt-1 text-xs text-muted-foreground">Acumulado de faltantes y sobrantes</p>
+        </Card>
+        <Card className="p-5">
+          <div className="flex items-center justify-between">
+            <p className="text-sm text-muted-foreground">Dólares recibidos</p>
+            <Banknote className="size-4 text-primary" />
+          </div>
+          <p className="mt-1 text-3xl font-semibold text-primary">{usdCurrency(totalCashUsd)}</p>
+          <p className="mt-1 text-xs text-muted-foreground">Efectivo USD registrado en estos cortes</p>
         </Card>
       </div>
 
@@ -220,7 +243,7 @@ export default function CortesPage() {
                     {isExpanded ? <ChevronUp className="size-5 text-muted-foreground" /> : <ChevronDown className="size-5 text-muted-foreground" />}
                   </div>
                 </div>
-                <div className="mt-4 grid gap-3 text-sm sm:grid-cols-4">
+                <div className="mt-4 grid gap-3 text-sm sm:grid-cols-3 lg:grid-cols-5">
                   <div>
                     <p className="text-xs text-muted-foreground">Inicio del turno</p>
                     <p className="mt-1 font-medium">{formatDateTime(cut.openedAt)}</p>
@@ -232,6 +255,10 @@ export default function CortesPage() {
                   <div>
                     <p className="text-xs text-muted-foreground">Efectivo contado</p>
                     <p className="mt-1 font-medium">{currency(cut.closingCash)}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-muted-foreground">Dólares recibidos</p>
+                    <p className="mt-1 font-medium">{usdCurrency(cut.cashUsd)}</p>
                   </div>
                   <div>
                     <p className="text-xs text-muted-foreground">Diferencia</p>
@@ -248,7 +275,7 @@ export default function CortesPage() {
                     <h4 className="mb-3 flex items-center gap-2 text-sm font-semibold">
                       <WalletCards className="size-4 text-primary" /> Desglose por método de pago
                     </h4>
-                    <div className="grid gap-2 sm:grid-cols-3">
+                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
                       {(['cash', 'card', 'transfer'] as const).map((method) => {
                         const amount = cut.payments.find((payment) => payment.method === method)?.amount ?? 0
                         return (
@@ -258,6 +285,10 @@ export default function CortesPage() {
                           </div>
                         )
                       })}
+                      <div className="flex items-center justify-between rounded-lg border border-border bg-card px-3 py-2.5 text-sm">
+                        <span className="text-muted-foreground">Efectivo USD</span>
+                        <span className="font-semibold">{usdCurrency(cut.cashUsd)}</span>
+                      </div>
                     </div>
                     <p className="mt-2 text-xs text-muted-foreground">
                       Fondo inicial de caja: {currency(cut.openingAmount)}
@@ -292,7 +323,9 @@ export default function CortesPage() {
                             <div className="mt-3 flex flex-wrap gap-2">
                               {sale.payments.map((payment, index) => (
                                 <Badge key={`${sale.id}-${payment.method}-${index}`} variant="outline">
-                                  {paymentLabels[payment.method]} · {currency(payment.amount)}
+                                  {payment.method === 'cash' && payment.tenderCurrency === 'USD'
+                                    ? `Efectivo · ${usdCurrency(payment.tenderAmount ?? 0)} (equiv. ${currency(payment.amount)})`
+                                    : `${paymentLabels[payment.method]} · ${currency(payment.amount)}`}
                                 </Badge>
                               ))}
                             </div>

@@ -5,6 +5,7 @@ import {
   RecentSalesPanel,
 } from '@/components/dashboard/side-panels'
 import { StatCards } from '@/components/dashboard/stat-cards'
+import { ExchangeRate } from '@/components/dashboard/exchange-rate'
 import { getDashboardData } from '@/lib/dashboard-data'
 
 export const dynamic = 'force-dynamic'
@@ -21,11 +22,14 @@ export default async function DashboardPage() {
 
   return (
     <div className="mx-auto max-w-7xl space-y-5">
-      <div>
-        <h2 className="text-2xl font-semibold tracking-tight">Resumen del día</h2>
-        <p className="text-sm text-muted-foreground">
-          {today} · Datos de PostgreSQL
-        </p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <h2 className="text-2xl font-semibold tracking-tight">Resumen del día</h2>
+          <p className="text-sm text-muted-foreground">
+            {today} · Datos de PostgreSQL
+          </p>
+        </div>
+        <ExchangeRate />
       </div>
 
       <StatCards stats={dashboard.stats} />

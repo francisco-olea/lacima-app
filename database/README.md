@@ -19,6 +19,7 @@
 `016_department_pos_users.sql` crea usuarios iniciales para los puntos de venta de Snacks y Bebidas.
 `017_snack_beverage_smoothie_users.sql` cambia los usuarios a Snack y Bebidas y Licuados, y agrega la categoría Licuados.
 `018_fix_open_cash_session_index.sql` elimina cualquier restricción antigua que solo permitía un turno abierto por caja y asegura un turno abierto por usuario y caja.
+`019_cash_payment_currency.sql` registra moneda y monto recibido para pagos en efectivo y conserva los dólares reportados en los cortes.
 
 ## Aplicar la migracion
 
@@ -49,6 +50,7 @@ psql -U postgres -d lacima -f database/015_open_account_payments.sql
 psql -U postgres -d lacima -f database/016_department_pos_users.sql
 psql -U postgres -d lacima -f database/017_snack_beverage_smoothie_users.sql
 psql -U postgres -d lacima -f database/018_fix_open_cash_session_index.sql
+psql -U postgres -d lacima -f database/019_cash_payment_currency.sql
 ```
 
 La migracion es repetible y no borra datos existentes. Requiere permiso para crear la extension `pgcrypto`.

@@ -21,11 +21,21 @@ type CashSession = {
     soldAt: string
     total: string
     items: number
-    payments: { method: string; amount: string }[]
+    payments: {
+      method: string
+      amount: string
+      tenderCurrency: 'MXN' | 'USD'
+      tenderAmount: string
+    }[]
   }[]
 }
 
-type OpenAccountPayment = { method: string; amount: string }
+type OpenAccountPayment = {
+  method: string
+  amount: string
+  tenderCurrency: 'MXN' | 'USD'
+  tenderAmount: string
+}
 
 async function requireUser() {
   const user = await getAuthenticatedUser()
@@ -43,7 +53,9 @@ async function getSessionSales(client: Awaited<ReturnType<typeof db.connect>>, s
            COALESCE((
              SELECT jsonb_agg(jsonb_build_object(
                'method', sp.payment_method,
-               'amount', sp.amount
+               'amount', sp.amount,
+               'tenderCurrency', sp.tender_currency,
+               'tenderAmount', sp.tender_amount
              ) ORDER BY sp.paid_at)
              FROM app.sale_payments sp
              WHERE sp.sale_id = s.id
@@ -55,13 +67,20 @@ async function getSessionSales(client: Awaited<ReturnType<typeof db.connect>>, s
   return result.rows.map((sale) => ({
     ...sale,
     total: String(sale.total),
-    payments: sale.payments.map((payment) => ({ ...payment, amount: String(payment.amount) })),
+    payments: sale.payments.map((payment) => ({
+      ...payment,
+      amount: String(payment.amount),
+      tenderAmount: String(payment.tenderAmount),
+    })),
   }))
 }
 
 async function getOpenAccountPayments(client: Awaited<ReturnType<typeof db.connect>>, sessionId: string) {
   const result = await client.query<OpenAccountPayment>(`
-    SELECT p.payment_method AS method, p.amount
+    SELECT p.payment_method AS method,
+           p.amount,
+           p.tender_currency AS "tenderCurrency",
+           p.tender_amount AS "tenderAmount"
     FROM app.open_account_payments p
     JOIN app.open_accounts a ON a.id = p.account_id
     WHERE a.cash_session_id = $1 AND a.status = 'open'
@@ -74,13 +93,16 @@ function sessionResponse(
   sales: CashSession['sales'],
   openAccountPayments: OpenAccountPayment[] = [],
 ) {
-  const totals = { cash: 0, card: 0, transfer: 0 }
+  const totals = { cash: 0, card: 0, transfer: 0, cashUsd: 0 }
   let total = 0
   for (const sale of sales) {
     total += Number(sale.total)
     for (const payment of sale.payments) {
       if (payment.method === 'cash' || payment.method === 'card' || payment.method === 'transfer') {
         totals[payment.method] += Number(payment.amount)
+      }
+      if (payment.method === 'cash' && payment.tenderCurrency === 'USD') {
+        totals.cashUsd += Number(payment.tenderAmount)
       }
     }
   }
@@ -89,6 +111,9 @@ function sessionResponse(
     total += amount
     if (payment.method === 'cash' || payment.method === 'card' || payment.method === 'transfer') {
       totals[payment.method] += amount
+    }
+    if (payment.method === 'cash' && payment.tenderCurrency === 'USD') {
+      totals.cashUsd += Number(payment.tenderAmount)
     }
   }
   return {
@@ -104,7 +129,12 @@ function sessionResponse(
       soldAt: sale.soldAt,
       total: Number(sale.total),
       items: Number(sale.items),
-      payments: sale.payments.map((payment) => ({ method: payment.method, amount: Number(payment.amount) })),
+      payments: sale.payments.map((payment) => ({
+        method: payment.method,
+        amount: Number(payment.amount),
+        tenderCurrency: payment.tenderCurrency,
+        tenderAmount: Number(payment.tenderAmount),
+      })),
     })),
   }
 }

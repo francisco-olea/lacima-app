@@ -19,3 +19,4 @@
 \ir 016_department_pos_users.sql
 \ir 017_snack_beverage_smoothie_users.sql
 \ir 018_fix_open_cash_session_index.sql
+\ir 019_cash_payment_currency.sql

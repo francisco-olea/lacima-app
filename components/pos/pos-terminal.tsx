@@ -42,7 +42,6 @@ type CartItem = {
   nombre: string
   precio: number
   cantidad: number
-  sinCodigo?: boolean
   courtRental?: boolean
   /** timestamp used to trigger the slide-in animation per item */
   addedAt: number
@@ -158,7 +157,9 @@ type PosDraft = {
   descuento: number
   metodo: MetodoPago
   cashCurrency?: PaymentCurrency
+  cashCurrencies?: PaymentCurrency[]
   recibido: string
+  recibidoUsd?: string
   paymentAmount: string
   payments: Pago[]
   splitPeople: string
@@ -218,7 +219,10 @@ function isPosDraft(value: unknown): value is PosDraft {
     && draft.descuento <= 100
     && (draft.metodo === 'Efectivo' || draft.metodo === 'Tarjeta' || draft.metodo === 'Transferencia')
     && (draft.cashCurrency === undefined || draft.cashCurrency === 'MXN' || draft.cashCurrency === 'USD')
+    && (draft.cashCurrencies === undefined || (Array.isArray(draft.cashCurrencies) && draft.cashCurrencies.length > 0
+      && draft.cashCurrencies.every((currencyCode) => currencyCode === 'MXN' || currencyCode === 'USD')))
     && typeof draft.recibido === 'string'
+    && (draft.recibidoUsd === undefined || typeof draft.recibidoUsd === 'string')
     && typeof draft.paymentAmount === 'string'
     && Array.isArray(draft.payments)
     && draft.payments.every(isPago)
@@ -248,8 +252,10 @@ export function PosTerminal({ role }: { role: AuthRole }) {
   const [descuento, setDescuento] = useState(0)
   const [metodo, setMetodo] = useState<MetodoPago>('Efectivo')
   const [cashCurrency, setCashCurrency] = useState<PaymentCurrency>('MXN')
+  const [cashCurrencies, setCashCurrencies] = useState<PaymentCurrency[]>(['MXN'])
   const [exchangeRate, setExchangeRate] = useState<number | null>(null)
   const [recibido, setRecibido] = useState('')
+  const [recibidoUsd, setRecibidoUsd] = useState('')
   const [paymentAmount, setPaymentAmount] = useState('')
   const [payments, setPayments] = useState<Pago[]>([])
   const [checkoutOpen, setCheckoutOpen] = useState(false)
@@ -259,15 +265,12 @@ export function PosTerminal({ role }: { role: AuthRole }) {
   const [accountDialogOpen, setAccountDialogOpen] = useState(false)
   const [customerName, setCustomerName] = useState('')
   const [accountSaving, setAccountSaving] = useState(false)
-  const [manualOpen, setManualOpen] = useState(false)
   const [corteOpen, setCorteOpen] = useState(false)
   const [corteConfirmado, setCorteConfirmado] = useState(false)
   const [corteSaving, setCorteSaving] = useState(false)
   const [cashCount, setCashCount] = useState('')
   const [cutResult, setCutResult] = useState<CutResponse | null>(null)
   const [cutPrintDate, setCutPrintDate] = useState<string | null>(null)
-  const [manualName, setManualName] = useState('')
-  const [manualPrice, setManualPrice] = useState('')
   const [splitPeople, setSplitPeople] = useState('1')
   const [splitEnabled, setSplitEnabled] = useState(false)
   const [printConfirmOpen, setPrintConfirmOpen] = useState(false)
@@ -315,7 +318,9 @@ export function PosTerminal({ role }: { role: AuthRole }) {
         setDescuento(parsed.descuento)
         setMetodo(parsed.metodo)
         if (parsed.cashCurrency) setCashCurrency(parsed.cashCurrency)
+        if (parsed.cashCurrencies) setCashCurrencies(parsed.cashCurrencies)
         setRecibido(parsed.recibido)
+        setRecibidoUsd(parsed.recibidoUsd ?? '')
         setPaymentAmount(parsed.paymentAmount)
         setPayments(parsed.payments)
         setSplitPeople(parsed.splitPeople)
@@ -341,7 +346,9 @@ export function PosTerminal({ role }: { role: AuthRole }) {
       descuento,
       metodo,
       cashCurrency,
+      cashCurrencies,
       recibido,
+      recibidoUsd,
       paymentAmount,
       payments,
       splitPeople,
@@ -353,7 +360,7 @@ export function PosTerminal({ role }: { role: AuthRole }) {
       console.error('No se pudo guardar la venta pendiente', error)
       toast.error('No se pudo guardar la venta pendiente en esta sesión del navegador')
     }
-  }, [cart, cashCurrency, descuento, draftLoaded, draftStorageKey, metodo, paymentAmount, payments, recibido, splitEnabled, splitPeople])
+  }, [cart, cashCurrency, cashCurrencies, descuento, draftLoaded, draftStorageKey, metodo, paymentAmount, payments, recibido, recibidoUsd, splitEnabled, splitPeople])
 
   const openCashSession = useCallback(async () => {
     const response = await fetch('/api/cash-sessions', {
@@ -683,30 +690,6 @@ export function PosTerminal({ role }: { role: AuthRole }) {
     setCart((prev) => prev.filter((i) => i.key !== key))
   }
 
-  function addManual() {
-    const price = Number.parseFloat(manualPrice)
-    if (!manualName.trim() || Number.isNaN(price) || price <= 0) {
-      toast.error('Ingresa nombre y precio válidos')
-      return
-    }
-    setCart((prev) => [
-      ...prev,
-      {
-        key: `manual-${Date.now()}`,
-        nombre: manualName.trim(),
-        precio: price,
-        cantidad: 1,
-        sinCodigo: true,
-        addedAt: Date.now(),
-      },
-    ])
-    setManualName('')
-    setManualPrice('')
-    setManualOpen(false)
-    setPanelTab('carrito')
-    toast.success('Producto sin código agregado')
-  }
-
   const lineTotal = (item: CartItem) => item.courtRental
     ? Math.ceil(item.cantidad / 2) * item.precio
     : item.precio * item.cantidad
@@ -724,11 +707,22 @@ export function PosTerminal({ role }: { role: AuthRole }) {
   const remainingAmount = Math.max(0, checkoutTotal - paidAmount)
   const suggestedPayment = remainingAmount / Math.max(1, Number(splitPeople) - payments.length)
   const paymentInputValue = Number.parseFloat(paymentAmount) || 0
-  const usdCashPayment = metodo === 'Efectivo' && cashCurrency === 'USD'
+  const usdCashPayment = checkoutAccount !== null && metodo === 'Efectivo' && cashCurrency === 'USD'
+  const cashReceivedMxnCents = cashCurrencies.includes('MXN')
+    ? Math.max(0, Math.round((Number.parseFloat(recibido) || 0) * 100))
+    : 0
+  const cashReceivedUsdMxnCents = cashCurrencies.includes('USD') && exchangeRate !== null
+    ? Math.max(0, Math.round((Number.parseFloat(recibidoUsd) || 0) * exchangeRate * 100))
+    : 0
+  const cashReceivedValue = (cashReceivedMxnCents + cashReceivedUsdMxnCents) / 100
   const paymentValue = usdCashPayment && exchangeRate !== null
     ? Math.round(paymentInputValue * exchangeRate * 100) / 100
-    : paymentInputValue
-  const cambio = Math.max(0, (Number.parseFloat(recibido) || 0) - paymentInputValue)
+    : metodo === 'Efectivo' && checkoutAccount === null
+      ? Math.min(cashReceivedValue, remainingAmount)
+      : paymentInputValue
+  const cambio = checkoutAccount === null
+    ? Math.max(0, cashReceivedValue - remainingAmount)
+    : 0
 
   function formatPaymentAmount(amountInMxn: number) {
     return usdCashPayment && exchangeRate !== null
@@ -737,13 +731,16 @@ export function PosTerminal({ role }: { role: AuthRole }) {
   }
 
   function selectPaymentMethod(nextMethod: MetodoPago) {
-    const amountInMxn = paymentValue
-    const nextAmount = nextMethod === 'Efectivo' && cashCurrency === 'USD' && exchangeRate !== null
+    const amountInMxn = metodo === 'Efectivo' && checkoutAccount === null
+      ? paymentValue || remainingAmount
+      : paymentValue
+    const nextAmount = nextMethod === 'Efectivo' && checkoutAccount !== null && cashCurrency === 'USD' && exchangeRate !== null
       ? amountInMxn / exchangeRate
       : amountInMxn
     setMetodo(nextMethod)
-    setPaymentAmount(nextAmount.toFixed(nextMethod === 'Efectivo' && cashCurrency === 'USD' ? 4 : 2))
+    setPaymentAmount(nextAmount.toFixed(nextMethod === 'Efectivo' && checkoutAccount !== null && cashCurrency === 'USD' ? 4 : 2))
     setRecibido('')
+    setRecibidoUsd('')
   }
 
   function selectCashCurrency(nextCurrency: PaymentCurrency) {
@@ -757,6 +754,19 @@ export function PosTerminal({ role }: { role: AuthRole }) {
     }
     setCashCurrency(nextCurrency)
     setRecibido('')
+    setRecibidoUsd('')
+  }
+
+  function toggleCashCurrency(currencyCode: PaymentCurrency) {
+    if (currencyCode === 'USD' && exchangeRate === null) return
+    if (cashCurrencies.includes(currencyCode)) {
+      if (cashCurrencies.length === 1) return
+      setCashCurrencies(cashCurrencies.filter((selected) => selected !== currencyCode))
+      if (currencyCode === 'MXN') setRecibido('')
+      else setRecibidoUsd('')
+      return
+    }
+    setCashCurrencies([...cashCurrencies, currencyCode])
   }
 
   function cancelSale() {
@@ -764,6 +774,7 @@ export function PosTerminal({ role }: { role: AuthRole }) {
     setCart([])
     setDescuento(0)
     setRecibido('')
+    setRecibidoUsd('')
     setSplitPeople('1')
     setPaymentAmount('')
     setPayments([])
@@ -845,6 +856,7 @@ export function PosTerminal({ role }: { role: AuthRole }) {
     setPrintConfirmOpen(true)
     setPayments([])
     setRecibido('')
+    setRecibidoUsd('')
     setPaymentAmount('')
     toast.success(`Cuenta de ${checkoutAccount.customerName} cobrada`, {
       description: `${itemsCount} artículos · ${currency(sale.total)}`,
@@ -865,7 +877,13 @@ export function PosTerminal({ role }: { role: AuthRole }) {
       return
     }
 
-    if (usdCashPayment && exchangeRate === null) {
+    if (
+      metodo === 'Efectivo'
+      && exchangeRate === null
+      && (usdCashPayment || (checkoutAccount === null
+        && cashCurrencies.includes('USD')
+        && (Number.parseFloat(recibidoUsd) || 0) > 0))
+    ) {
       toast.error('No hay un tipo de cambio configurado para cobrar en dólares')
       return
     }
@@ -874,18 +892,47 @@ export function PosTerminal({ role }: { role: AuthRole }) {
       toast.error('El monto debe ser mayor a cero y no superar el saldo pendiente')
       return
     }
-    if (!checkoutAccount && metodo === 'Efectivo' && (Number.parseFloat(recibido) || 0) < paymentInputValue) {
-      toast.error('El monto recibido es insuficiente')
-      return
+    const newPayments: Pago[] = []
+    if (checkoutAccount === null && metodo === 'Efectivo') {
+      const amountCents = Math.round(amount * 100)
+      const usdAmountCents = Math.min(cashReceivedUsdMxnCents, amountCents)
+      const mxnAmountCents = Math.min(cashReceivedMxnCents, amountCents - usdAmountCents)
+      if (usdAmountCents > 0 && exchangeRate !== null) {
+        const tenderAmount = usdAmountCents === cashReceivedUsdMxnCents
+          ? Number.parseFloat(recibidoUsd)
+          : Number(((usdAmountCents / 100) / exchangeRate).toFixed(4))
+        newPayments.push({
+          id: `${Date.now()}-${payments.length}`,
+          metodo,
+          monto: usdAmountCents / 100,
+          tenderCurrency: 'USD',
+          tenderAmount,
+        })
+      }
+      if (mxnAmountCents > 0) {
+        newPayments.push({
+          id: `${Date.now()}-${payments.length + newPayments.length}`,
+          metodo,
+          monto: mxnAmountCents / 100,
+          tenderCurrency: 'MXN',
+          tenderAmount: mxnAmountCents / 100,
+        })
+      }
+      const registeredAmountCents = newPayments.reduce((sum, item) => sum + Math.round(item.monto * 100), 0)
+      if (registeredAmountCents !== amountCents) {
+        toast.error('El efectivo recibido no cubre el monto a registrar')
+        return
+      }
+    } else {
+      newPayments.push({
+        id: `${Date.now()}-${payments.length}`,
+        metodo,
+        monto: amount,
+        tenderCurrency: metodo === 'Efectivo' ? cashCurrency : 'MXN',
+        tenderAmount: metodo === 'Efectivo' ? paymentInputValue : amount,
+      })
     }
-    const payment: Pago = {
-      id: `${Date.now()}-${payments.length}`,
-      metodo,
-      monto: amount,
-      tenderCurrency: metodo === 'Efectivo' ? cashCurrency : 'MXN',
-      tenderAmount: metodo === 'Efectivo' ? paymentInputValue : amount,
-    }
-    const updatedPayments = [...payments, payment]
+    const updatedPayments = [...payments, ...newPayments]
     const updatedPaidAmount = updatedPayments.reduce((sum, item) => sum + item.monto, 0)
     const updatedRemaining = Math.max(0, checkoutTotal - updatedPaidAmount)
 
@@ -918,6 +965,7 @@ export function PosTerminal({ role }: { role: AuthRole }) {
         setPayments(accountPayments)
         setPaymentAmount(accountRemaining > 0 ? formatPaymentAmount(accountRemaining) : '')
         setRecibido('')
+        setRecibidoUsd('')
         if (accountRemaining > 0.01) {
           toast.success('Abono registrado', { description: `Saldo pendiente: ${currency(accountRemaining)}` })
           return
@@ -935,6 +983,7 @@ export function PosTerminal({ role }: { role: AuthRole }) {
     if (updatedRemaining > 0.01) {
       setPaymentAmount(formatPaymentAmount(updatedRemaining))
       setRecibido('')
+      setRecibidoUsd('')
       toast.success('Pago registrado', { description: `Saldo pendiente: ${currency(updatedRemaining)}` })
       return
     }
@@ -1030,8 +1079,10 @@ export function PosTerminal({ role }: { role: AuthRole }) {
     setCart([])
     setDescuento(0)
     setRecibido('')
+    setRecibidoUsd('')
     setPaymentAmount('')
     setCashCurrency('MXN')
+    setCashCurrencies(['MXN'])
     setSplitPeople('1')
     setPayments([])
     setSplitEnabled(false)
@@ -1063,7 +1114,9 @@ export function PosTerminal({ role }: { role: AuthRole }) {
     setPayments([])
     setMetodo('Efectivo')
     setCashCurrency('MXN')
+    setCashCurrencies(['MXN'])
     setRecibido('')
+    setRecibidoUsd('')
     setPaymentAmount(suggestedPayment.toFixed(2))
     setCheckoutOpen(true)
   }
@@ -1078,6 +1131,7 @@ export function PosTerminal({ role }: { role: AuthRole }) {
     setMetodo('Efectivo')
     setCashCurrency('MXN')
     setRecibido('')
+    setRecibidoUsd('')
     const paid = account.payments.reduce((sum, payment) => sum + payment.amount, 0)
     setPaymentAmount(Math.max(0, account.total - paid).toFixed(2))
     setCheckoutOpen(true)
@@ -1206,17 +1260,6 @@ export function PosTerminal({ role }: { role: AuthRole }) {
               {c}
             </button>
           ))}
-          {!allowedCategories && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="ml-auto gap-1.5"
-              onClick={() => setManualOpen(true)}
-            >
-              <Plus className="size-4" />
-              Sin código
-            </Button>
-          )}
         </div>
 
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
@@ -1370,11 +1413,6 @@ export function PosTerminal({ role }: { role: AuthRole }) {
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-medium">
                           {i.nombre}
-                          {i.sinCodigo && (
-                            <Badge variant="secondary" className="ml-1.5 align-middle text-[10px]">
-                              s/código
-                            </Badge>
-                          )}
                         </p>
                         <p className="text-xs text-muted-foreground">{currency(i.precio)} c/u</p>
                       </div>
@@ -1778,43 +1816,89 @@ export function PosTerminal({ role }: { role: AuthRole }) {
               <div className="space-y-2">
                 <Label className="text-sm">Moneda del efectivo</Label>
                 <div className="grid grid-cols-2 gap-2">
-                  {(['MXN', 'USD'] as PaymentCurrency[]).map((currencyCode) => (
-                    <button
-                      key={currencyCode}
-                      type="button"
-                      aria-pressed={cashCurrency === currencyCode}
-                      disabled={currencyCode === 'USD' && exchangeRate === null}
-                      onClick={() => selectCashCurrency(currencyCode)}
-                      className={cn(
-                        'rounded-lg border px-3 py-2.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50',
-                        cashCurrency === currencyCode
-                          ? 'border-primary bg-primary/10 text-foreground'
-                          : 'border-border text-muted-foreground hover:text-foreground',
-                      )}
-                    >
-                      {currencyCode === 'MXN' ? 'Pesos Mexicanos (MXN)' : 'Dólares (USD)'}
-                    </button>
-                  ))}
+                  {(['MXN', 'USD'] as PaymentCurrency[]).map((currencyCode) => {
+                    const selected = checkoutAccount
+                      ? cashCurrency === currencyCode
+                      : cashCurrencies.includes(currencyCode)
+                    return (
+                      <button
+                        key={currencyCode}
+                        type="button"
+                        aria-pressed={selected}
+                        disabled={currencyCode === 'USD' && exchangeRate === null}
+                        onClick={() => checkoutAccount
+                          ? selectCashCurrency(currencyCode)
+                          : toggleCashCurrency(currencyCode)}
+                        className={cn(
+                          'rounded-lg border px-3 py-2.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+                          selected
+                            ? 'border-primary bg-primary/10 text-foreground'
+                            : 'border-border text-muted-foreground hover:text-foreground',
+                        )}
+                      >
+                        {currencyCode === 'MXN' ? 'Pesos Mexicanos (MXN)' : 'Dólares (USD)'}
+                      </button>
+                    )
+                  })}
                 </div>
+                {!checkoutAccount && (
+                  <p className="text-xs text-muted-foreground">
+                    Puedes seleccionar ambas monedas para combinarlas en el mismo pago.
+                  </p>
+                )}
               </div>
             )}
 
             {metodo === 'Efectivo' && !checkoutAccount && (
               <div className="space-y-2">
-                <Label htmlFor="recibido" className="text-sm">
-                  Efectivo recibido ({cashCurrency})
-                </Label>
-                <Input
-                  id="recibido"
-                  type="number"
-                  inputMode="decimal"
-                  min="0"
-                  step="0.01"
-                  value={recibido}
-                  onChange={(e) => setRecibido(e.target.value)}
-                  placeholder="0.00"
-                  className="h-11 text-lg"
-                />
+                <Label className="text-sm">Efectivo recibido</Label>
+                {cashCurrencies.includes('MXN') && (
+                  <div className="space-y-1">
+                    <Label htmlFor="recibido-mxn" className="text-xs text-muted-foreground">Pesos Mexicanos (MXN)</Label>
+                    <Input
+                      id="recibido-mxn"
+                      type="number"
+                      inputMode="decimal"
+                      min="0"
+                      step="0.01"
+                      value={recibido}
+                      onChange={(e) => setRecibido(e.target.value)}
+                      placeholder="0.00"
+                      className="h-11 text-lg"
+                    />
+                  </div>
+                )}
+                {cashCurrencies.includes('USD') && (
+                  <div className="space-y-1">
+                    <Label htmlFor="recibido-usd" className="text-xs text-muted-foreground">Dólares (USD)</Label>
+                    <Input
+                      id="recibido-usd"
+                      type="number"
+                      inputMode="decimal"
+                      min="0"
+                      step="0.01"
+                      value={recibidoUsd}
+                      onChange={(e) => setRecibidoUsd(e.target.value)}
+                      placeholder="0.00"
+                      className="h-11 text-lg"
+                    />
+                  </div>
+                )}
+                {cashCurrencies.includes('USD') && exchangeRate !== null && (
+                  <p className="text-xs text-muted-foreground">
+                    {usdCurrency(Number.parseFloat(recibidoUsd) || 0)} equivale a{' '}
+                    {currency(cashReceivedUsdMxnCents / 100)} MXN (1 USD = {currency(exchangeRate)} MXN)
+                  </p>
+                )}
+                <div className="flex items-center justify-between rounded-lg bg-muted px-3 py-2 text-sm">
+                  <span className="text-muted-foreground">Total recibido equivalente</span>
+                  <span className="font-semibold">{currency(cashReceivedValue)}</span>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {cashReceivedValue >= remainingAmount
+                    ? 'El efectivo recibido cubre el saldo pendiente.'
+                    : `Faltan ${currency(remainingAmount - cashReceivedValue)} para cubrir el saldo.`}
+                </p>
                 <div
                   aria-live="polite"
                   className={cn(
@@ -1824,46 +1908,48 @@ export function PosTerminal({ role }: { role: AuthRole }) {
                       : 'border-border bg-muted',
                   )}
                 >
-                  <span className="text-base font-semibold">Cambio ({cashCurrency})</span>
+                  <span className="text-base font-semibold">Cambio (MXN)</span>
                   <span className={cn(
                     'text-3xl font-bold tracking-tight sm:text-4xl',
                     cambio > 0 ? 'text-accent' : 'text-muted-foreground',
                   )}>
-                    {cashCurrency === 'USD' ? usdCurrency(cambio) : currency(cambio)}
+                    {currency(cambio)}
                   </span>
                 </div>
               </div>
             )}
-            <div className="space-y-2">
-              <Label htmlFor="payment-amount" className="text-sm">
-                Monto de este pago ({usdCashPayment ? 'USD' : 'MXN'})
-              </Label>
-              <Input
-                id="payment-amount"
-                type="number"
-                min={usdCashPayment ? '0.0001' : '0.01'}
-                max={usdCashPayment && exchangeRate !== null ? (remainingAmount / exchangeRate).toFixed(4) : remainingAmount}
-                step={usdCashPayment ? '0.0001' : '0.01'}
-                inputMode="decimal"
-                value={paymentAmount}
-                onChange={(e) => setPaymentAmount(e.target.value)}
-                className="h-11 text-lg"
-              />
-              {usdCashPayment && exchangeRate !== null && (
-                <p className="text-xs text-muted-foreground">
-                  Equivale a {currency(paymentValue)} MXN · Tipo de cambio: 1 USD = {currency(exchangeRate)} MXN
-                </p>
-              )}
-              <button
-                type="button"
-                className="text-xs text-primary underline-offset-4 hover:underline"
-                onClick={() => setPaymentAmount(formatPaymentAmount(suggestedPayment))}
-              >
-                Usar importe sugerido por persona: {usdCashPayment && exchangeRate !== null
-                  ? usdCurrency(suggestedPayment / exchangeRate)
-                  : currency(suggestedPayment)}
-              </button>
-            </div>
+            {(metodo !== 'Efectivo' || checkoutAccount !== null) && (
+              <div className="space-y-2">
+                <Label htmlFor="payment-amount" className="text-sm">
+                  Monto de este pago ({usdCashPayment ? 'USD' : 'MXN'})
+                </Label>
+                <Input
+                  id="payment-amount"
+                  type="number"
+                  min={usdCashPayment ? '0.0001' : '0.01'}
+                  max={usdCashPayment && exchangeRate !== null ? (remainingAmount / exchangeRate).toFixed(4) : remainingAmount}
+                  step={usdCashPayment ? '0.0001' : '0.01'}
+                  inputMode="decimal"
+                  value={paymentAmount}
+                  onChange={(e) => setPaymentAmount(e.target.value)}
+                  className="h-11 text-lg"
+                />
+                {usdCashPayment && exchangeRate !== null && (
+                  <p className="text-xs text-muted-foreground">
+                    Equivale a {currency(paymentValue)} MXN · Tipo de cambio: 1 USD = {currency(exchangeRate)} MXN
+                  </p>
+                )}
+                <button
+                  type="button"
+                  className="text-xs text-primary underline-offset-4 hover:underline"
+                  onClick={() => setPaymentAmount(formatPaymentAmount(suggestedPayment))}
+                >
+                  Usar importe sugerido por persona: {usdCashPayment && exchangeRate !== null
+                    ? usdCurrency(suggestedPayment / exchangeRate)
+                    : currency(suggestedPayment)}
+                </button>
+              </div>
+            )}
             <div className="space-y-3 rounded-xl border border-border p-4">
               <label className="flex cursor-pointer items-center gap-3">
                 <input
@@ -2073,46 +2159,6 @@ export function PosTerminal({ role }: { role: AuthRole }) {
           <footer className="receipt-center">Fin del corte</footer>
         </article>
       </div>
-
-      {/* Diálogo producto sin código */}
-      <Dialog open={manualOpen} onOpenChange={setManualOpen}>
-        <DialogContent className="sm:max-w-sm">
-          <DialogHeader>
-            <DialogTitle>Producto sin código</DialogTitle>
-            <DialogDescription>
-              Captura un artículo que no está en el catálogo.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="m-nombre">Nombre</Label>
-              <Input
-                id="m-nombre"
-                value={manualName}
-                onChange={(e) => setManualName(e.target.value)}
-                placeholder="Ej. Consumo varios"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="m-precio">Precio</Label>
-              <Input
-                id="m-precio"
-                type="number"
-                inputMode="decimal"
-                value={manualPrice}
-                onChange={(e) => setManualPrice(e.target.value)}
-                placeholder="0.00"
-              />
-            </div>
-          </div>
-          <DialogFooter className="gap-2 sm:gap-0">
-            <Button variant="outline" onClick={() => setManualOpen(false)}>
-              Cancelar
-            </Button>
-            <Button onClick={addManual}>Agregar</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
       {/* Diálogo corte de caja */}
       <Dialog open={corteOpen} onOpenChange={(v) => { setCorteOpen(v); if (!v) setCorteConfirmado(false) }}>

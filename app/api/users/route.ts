@@ -12,14 +12,14 @@ type UserBody = {
   role?: unknown
 }
 
-type ManagedRole = Extract<AuthRole, 'cashier' | 'snacks' | 'beverages'>
+type ManagedRole = Extract<AuthRole, 'cashier' | 'snacks' | 'beverages' | 'cuts'>
 
 function getName(value: unknown) {
   return typeof value === 'string' ? value.trim() : ''
 }
 
 function getRole(value: unknown): ManagedRole | null {
-  return value === 'cashier' || value === 'snacks' || value === 'beverages' ? value : null
+  return value === 'cashier' || value === 'snacks' || value === 'beverages' || value === 'cuts' ? value : null
 }
 
 function validName(name: string) {
@@ -41,7 +41,7 @@ export async function GET() {
       SELECT u.id, u.full_name AS name, r.code AS role
       FROM app.users u
       JOIN app.roles r ON r.id = u.role_id
-      WHERE u.active = true AND r.code IN ('cashier', 'snacks', 'beverages')
+      WHERE u.active = true AND r.code IN ('cashier', 'snacks', 'beverages', 'cuts')
       ORDER BY lower(u.full_name)
     `)
     return NextResponse.json({ users: result.rows })
@@ -117,7 +117,7 @@ export async function PATCH(request: Request) {
       FROM app.roles r
       WHERE u.id = $1
         AND u.role_id = r.id
-        AND r.code IN ('cashier', 'snacks', 'beverages')
+        AND r.code IN ('cashier', 'snacks', 'beverages', 'cuts')
         AND u.active = true
       RETURNING u.id, u.full_name AS name, (SELECT code FROM app.roles WHERE id = u.role_id) AS role
     `, [id, name, password, role])
@@ -150,7 +150,7 @@ export async function DELETE(request: Request) {
         FROM app.roles r
         WHERE u.id = $1
           AND u.role_id = r.id
-          AND r.code IN ('cashier', 'snacks', 'beverages')
+          AND r.code IN ('cashier', 'snacks', 'beverages', 'cuts')
           AND u.active = true
         RETURNING u.id
       ), revoked AS (

@@ -18,9 +18,11 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
           return
         }
         const user = await response.json() as { role?: string }
-        if (user.role !== 'admin' && pathname !== '/pos') {
+        if (user.role === 'cuts' && pathname !== '/cortes') {
+          router.replace('/cortes')
+        } else if (user.role !== 'admin' && user.role !== 'cuts' && pathname !== '/pos') {
           router.replace('/pos')
-        } else if (user.role === 'admin' || user.role === 'cashier' || user.role === 'snacks' || user.role === 'beverages') {
+        } else if (user.role === 'admin' || user.role === 'cashier' || user.role === 'snacks' || user.role === 'beverages' || user.role === 'cuts') {
           if (active) setReady(true)
         } else {
           router.replace('/login')

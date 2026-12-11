@@ -79,12 +79,15 @@ export function AppShell({ children, role: initialRole }: { children: React.Reac
   }, [])
 
   const isAdmin = role === 'admin'
+  const isCuts = role === 'cuts'
   const posLabel = role === 'snacks'
     ? 'Punto de Venta · Snack y Bebidas'
     : role === 'beverages'
       ? 'Punto de Venta · Licuados'
       : 'Punto de Venta'
-  const visiblePrimaryNav = isAdmin
+  const visiblePrimaryNav = isCuts
+    ? [{ label: 'Cortes', href: '/cortes', icon: ClipboardList, ready: true }]
+    : isAdmin
     ? PRIMARY_NAV
     : [{ ...PRIMARY_NAV[0], label: posLabel }]
   const visibleMoreNav = isAdmin ? MORE_NAV : []
@@ -221,7 +224,8 @@ export function AppShell({ children, role: initialRole }: { children: React.Reac
         })}
 
         {/* Más */}
-        <div ref={moreRef} className="relative flex flex-1">
+        {!isCuts && (
+          <div ref={moreRef} className="relative flex flex-1">
           <button
             onClick={() => setMoreOpen((v) => !v)}
             aria-expanded={moreOpen}
@@ -276,7 +280,8 @@ export function AppShell({ children, role: initialRole }: { children: React.Reac
               })}
             </div>
           )}
-        </div>
+          </div>
+        )}
       </nav>
     </div>
   )

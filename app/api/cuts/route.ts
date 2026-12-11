@@ -53,7 +53,7 @@ export async function GET(request: Request) {
   try {
     const user = await getAuthenticatedUser()
     if (!user) return NextResponse.json({ error: 'Inicia sesión para continuar' }, { status: 401 })
-    if (user.role !== 'admin') {
+    if (user.role !== 'admin' && user.role !== 'cuts') {
       return NextResponse.json({ error: 'No tienes permiso para consultar los cortes de caja' }, { status: 403 })
     }
 

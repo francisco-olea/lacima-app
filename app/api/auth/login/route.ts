@@ -27,7 +27,7 @@ export async function POST(request: Request) {
       JOIN app.roles r ON r.id = u.role_id
       WHERE lower(u.username) = lower($1)
         AND u.active = true
-        AND r.code IN ('admin', 'cashier', 'snacks', 'beverages')
+        AND r.code IN ('admin', 'cashier', 'snacks', 'beverages', 'cuts')
         AND u.password_hash = crypt($2, u.password_hash)
       LIMIT 1
     `, [username, password])
